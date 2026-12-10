@@ -1727,3 +1727,41 @@ def test_json_save_encoding_failure_keeps_existing_file(tmp_path, existing_file)
         assert destination.read_bytes() == original
     else:
         assert not destination.exists()
+
+
+def test_sql_recorder_rejects_reusing_a_database_with_data(tmp_path):
+    """A second recorder on the same db_path raises unless append=True."""
+    db_path = str(tmp_path / "runs.db")
+
+    first_model = MockModel(n=2)
+    first = SQLDataRecorder(
+        first_model, {"agent_data": DatasetConfig()}, db_path=db_path
+    )
+    first_model.step()
+    rows_first = len(first.get_table_dataframe("agent_data"))
+    assert rows_first > 0
+
+    second_model = MockModel(n=2)
+    with pytest.raises(ValueError, match="already contains data"):
+        SQLDataRecorder(second_model, {"agent_data": DatasetConfig()}, db_path=db_path)
+
+    # append=True restores the old behaviour, explicitly
+    third_model = MockModel(n=2)
+    third = SQLDataRecorder(
+        third_model, {"agent_data": DatasetConfig()}, db_path=db_path, append=True
+    )
+    third_model.step()
+    df = third.get_table_dataframe("agent_data")
+    assert len(df) == rows_first * 2  # rows of both runs, time values repeat
+
+
+def test_sql_recorder_fresh_or_empty_db_path_is_fine(tmp_path):
+    """A new path and an existing but empty file do not raise."""
+    model = MockModel(n=1)
+    SQLDataRecorder(
+        model, {"agent_data": DatasetConfig()}, db_path=str(tmp_path / "new.db")
+    )
+
+    empty = tmp_path / "empty.db"
+    empty.touch()
+    SQLDataRecorder(model, {"agent_data": DatasetConfig()}, db_path=str(empty))

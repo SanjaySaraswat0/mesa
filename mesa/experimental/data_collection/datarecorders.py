@@ -585,13 +585,53 @@ class SQLDataRecorder(BaseDataRecorder):
         model,
         config: dict[str, DatasetConfig | dict[str, Any]] | None = None,
         db_path: str = ":memory:",
+        append: bool = False,
     ):
-        """Initialize SQL storage backend."""
+        """Initialize SQL storage backend.
+
+        Args:
+            model: the model whose data is collected
+            config: per-dataset configuration
+            db_path: path of the SQLite database file, or ":memory:"
+            append: allow appending rows to an existing database file. When
+                False (the default), pointing ``db_path`` at a file that
+                already contains data raises ``ValueError``, so rows from
+                separate runs cannot silently mix.
+        """
         self.db_path = db_path
+        if not append and db_path != ":memory:" and self._db_has_data(db_path):
+            raise ValueError(
+                f"{db_path} already contains data. Pass append=True to add new "
+                "rows to it, or use a different db_path (or call clear() on the "
+                "old recorder), so rows from separate runs do not mix."
+            )
         # __del__ can run in any thread that triggers garbage collection
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.metadata: dict[str, dict] = {}
         super().__init__(model, config)
+
+    @staticmethod
+    def _db_has_data(db_path: str) -> bool:
+        """Whether the SQLite file at db_path already contains non-empty tables."""
+        if not os.path.isfile(db_path):
+            return False
+        try:
+            conn = sqlite3.connect(db_path)
+            try:
+                tables = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' "
+                    "AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+                return any(
+                    conn.execute(
+                        f'SELECT COUNT(*) FROM "{name}"'  # noqa: S608
+                    ).fetchone()[0]
+                    for (name,) in tables
+                )
+            finally:
+                conn.close()
+        except sqlite3.DatabaseError:
+            return False  # not a usable database; the real connect handles it
 
     def _initialize_dataset_storage(self, dataset_name: str, dataset: Any) -> None:
         """Initialize SQL table metadata."""
